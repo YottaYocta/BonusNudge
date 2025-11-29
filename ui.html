@@ -138,6 +138,12 @@
         <span class="color-value" id="padding-value"></span>
       </div>
     </div>
+    <div class="status-row" id="radius-row" style="display: none;">
+      <div class="status-label">Radius</div>
+      <div class="color-display" id="radius-display">
+        <span class="color-value" id="radius-value"></span>
+      </div>
+    </div>
   </div>
 
   <div class="controls">
@@ -150,11 +156,17 @@
     <div class="control-item" id="padding-control" style="display: none;">
       Press <span class="key">P</span> to edit padding
     </div>
+    <div class="control-item" id="radius-control" style="display: none;">
+      Press <span class="key">R</span> to edit radius
+    </div>
     <div class="control-item" id="color-control">
       <span class="key">↑</span> to lighten · <span class="key">↓</span> to darken
     </div>
     <div class="control-item" id="padding-arrows" style="display: none;">
       <span class="key">↑↓</span> vertical · <span class="key">←→</span> horizontal
+    </div>
+    <div class="control-item" id="radius-arrows" style="display: none;">
+      <span class="key">↑→</span> increase · <span class="key">↓←</span> decrease
     </div>
     <div class="control-item">
       Press <span class="key">Esc</span> to close plugin
@@ -173,11 +185,15 @@
   const paddingRow = document.getElementById("padding-row");
   const paddingValue = document.getElementById("padding-value");
   const paddingControl = document.getElementById("padding-control");
+  const radiusRow = document.getElementById("radius-row");
+  const radiusValue = document.getElementById("radius-value");
+  const radiusControl = document.getElementById("radius-control");
   const colorControl = document.getElementById("color-control");
   const paddingArrows = document.getElementById("padding-arrows");
+  const radiusArrows = document.getElementById("radius-arrows");
 
   let currentNode = null;
-  let editMode = null; // 'stroke', 'fill', or 'padding'
+  let editMode = null; // 'stroke', 'fill', 'padding', or 'radius'
 
   // Listen for messages from plugin
   window.onmessage = (event) => {
@@ -236,6 +252,16 @@
       paddingRow.style.display = 'none';
       paddingControl.style.display = 'none';
     }
+
+    // Update radius display (if node supports it)
+    if (currentNode.hasRadius) {
+      radiusRow.style.display = 'flex';
+      radiusControl.style.display = 'block';
+      radiusValue.textContent = `${currentNode.cornerRadius}px`;
+    } else {
+      radiusRow.style.display = 'none';
+      radiusControl.style.display = 'none';
+    }
   }
 
   function updateModeIndicator() {
@@ -244,20 +270,30 @@
       modeIndicator.style.display = 'block';
       colorControl.style.display = 'block';
       paddingArrows.style.display = 'none';
+      radiusArrows.style.display = 'none';
     } else if (editMode === 'fill') {
-      modeIndicator.textContent = '✏️ Editing Fill (↑/↓ to adjust)';
+      modeIndicator.textContent = '✏️ Editing Fill (↑↓ brightness · ←→ hue)';
       modeIndicator.style.display = 'block';
       colorControl.style.display = 'block';
       paddingArrows.style.display = 'none';
+      radiusArrows.style.display = 'none';
     } else if (editMode === 'padding') {
       modeIndicator.textContent = '✏️ Editing Padding (arrows to adjust)';
       modeIndicator.style.display = 'block';
       colorControl.style.display = 'none';
       paddingArrows.style.display = 'block';
+      radiusArrows.style.display = 'none';
+    } else if (editMode === 'radius') {
+      modeIndicator.textContent = '✏️ Editing Radius (arrows to adjust)';
+      modeIndicator.style.display = 'block';
+      colorControl.style.display = 'none';
+      paddingArrows.style.display = 'none';
+      radiusArrows.style.display = 'block';
     } else {
       modeIndicator.style.display = 'none';
       colorControl.style.display = 'block';
       paddingArrows.style.display = 'none';
+      radiusArrows.style.display = 'none';
     }
   }
 
@@ -339,7 +375,23 @@
       return;
     }
 
-    // Arrow keys to adjust color or padding in edit mode
+    // Press 'r' to toggle radius editing mode (only if node has radius)
+    if (key === 'r' && currentNode.hasRadius) {
+      const wasInRadiusMode = editMode === 'radius';
+
+      if (wasInRadiusMode) {
+        // Exit radius mode
+        editMode = null;
+      } else {
+        // Enter radius mode
+        editMode = 'radius';
+      }
+      updateModeIndicator();
+      ev.preventDefault();
+      return;
+    }
+
+    // Arrow keys to adjust color, padding, or radius in edit mode
     if (editMode && (ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight')) {
       if (editMode === 'padding') {
         // Adjust padding
@@ -352,9 +404,25 @@
         parent.postMessage({
           pluginMessage: { type: 'adjust-padding', direction }
         }, '*');
-      } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown') {
-        // Adjust color (only up/down)
-        const direction = ev.key === 'ArrowUp' ? 'up' : 'down';
+      } else if (editMode === 'radius') {
+        // Adjust radius (all arrows work)
+        let direction;
+        if (ev.key === 'ArrowUp') direction = 'up';
+        else if (ev.key === 'ArrowDown') direction = 'down';
+        else if (ev.key === 'ArrowRight') direction = 'right';
+        else if (ev.key === 'ArrowLeft') direction = 'left';
+
+        parent.postMessage({
+          pluginMessage: { type: 'adjust-radius', direction }
+        }, '*');
+      } else if (ev.key === 'ArrowUp' || ev.key === 'ArrowDown' || ev.key === 'ArrowLeft' || ev.key === 'ArrowRight') {
+        // Adjust color
+        let direction;
+        if (ev.key === 'ArrowUp') direction = 'up';
+        else if (ev.key === 'ArrowDown') direction = 'down';
+        else if (ev.key === 'ArrowLeft') direction = 'left';
+        else if (ev.key === 'ArrowRight') direction = 'right';
+
         const type = editMode === 'stroke' ? 'adjust-stroke' : 'adjust-fill';
 
         parent.postMessage({

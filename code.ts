@@ -29,6 +29,77 @@ function darkenColor(color: RGB, amount: number = 0.1): RGB {
   };
 }
 
+// Convert RGB to HSL
+function rgbToHsl(color: RGB): { h: number; s: number; l: number } {
+  const r = color.r;
+  const g = color.g;
+  const b = color.b;
+
+  const max = Math.max(r, g, b);
+  const min = Math.min(r, g, b);
+  let h = 0;
+  let s = 0;
+  const l = (max + min) / 2;
+
+  if (max !== min) {
+    const d = max - min;
+    s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+
+    switch (max) {
+      case r:
+        h = ((g - b) / d + (g < b ? 6 : 0)) / 6;
+        break;
+      case g:
+        h = ((b - r) / d + 2) / 6;
+        break;
+      case b:
+        h = ((r - g) / d + 4) / 6;
+        break;
+    }
+  }
+
+  return { h, s, l };
+}
+
+// Convert HSL to RGB
+function hslToRgb(h: number, s: number, l: number): RGB {
+  let r, g, b;
+
+  if (s === 0) {
+    r = g = b = l;
+  } else {
+    const hue2rgb = (p: number, q: number, t: number) => {
+      if (t < 0) t += 1;
+      if (t > 1) t -= 1;
+      if (t < 1 / 6) return p + (q - p) * 6 * t;
+      if (t < 1 / 2) return q;
+      if (t < 2 / 3) return p + (q - p) * (2 / 3 - t) * 6;
+      return p;
+    };
+
+    const q = l < 0.5 ? l * (1 + s) : l + s - l * s;
+    const p = 2 * l - q;
+
+    r = hue2rgb(p, q, h + 1 / 3);
+    g = hue2rgb(p, q, h);
+    b = hue2rgb(p, q, h - 1 / 3);
+  }
+
+  return { r, g, b };
+}
+
+// Shift hue while maintaining saturation and lightness
+function shiftHue(color: RGB, amount: number): RGB {
+  const hsl = rgbToHsl(color);
+  let newHue = hsl.h + amount;
+
+  // Wrap around the hue circle (0-1 range)
+  if (newHue > 1) newHue -= 1;
+  if (newHue < 0) newHue += 1;
+
+  return hslToRgb(newHue, hsl.s, hsl.l);
+}
+
 // Function to get current node info
 function getNodeInfo() {
   const selection = figma.currentPage.selection;
@@ -73,13 +144,23 @@ function getNodeInfo() {
   }
 
   // Get padding if it's a frame or component (supports auto layout)
-  if (node.type === "FRAME" || node.type === "COMPONENT" || node.type === "INSTANCE") {
+  if (
+    node.type === "FRAME" ||
+    node.type === "COMPONENT" ||
+    node.type === "INSTANCE"
+  ) {
     const layoutNode = node as FrameNode | ComponentNode | InstanceNode;
     info.isFrame = true;
     info.paddingTop = layoutNode.paddingTop;
     info.paddingRight = layoutNode.paddingRight;
     info.paddingBottom = layoutNode.paddingBottom;
     info.paddingLeft = layoutNode.paddingLeft;
+  }
+
+  // Get corner radius if the node supports it
+  if ("cornerRadius" in node) {
+    info.hasRadius = true;
+    info.cornerRadius = node.cornerRadius;
   }
 
   return info;
@@ -129,7 +210,7 @@ figma.ui.onmessage = (msg: {
           { type: "SOLID", color: { r: 0.667, g: 0.667, b: 0.667 } },
         ];
         if ("strokeWeight" in node) {
-          node.strokeWeight = 2;
+          node.strokeWeight = 1;
         }
       }
     });
@@ -149,7 +230,9 @@ figma.ui.onmessage = (msg: {
         node.fills = [];
       } else if (!Array.isArray(node.fills) || node.fills.length === 0) {
         // Only add fill if it doesn't exist
-        node.fills = [{ type: "SOLID", color: { r: 0.667, g: 0.667, b: 0.667 } }];
+        node.fills = [
+          { type: "SOLID", color: { r: 0.667, g: 0.667, b: 0.667 } },
+        ];
       }
     });
 
@@ -192,10 +275,21 @@ figma.ui.onmessage = (msg: {
       const fill = node.fills[0];
       if (fill.type !== "SOLID") return;
 
-      const newColor =
-        msg.direction === "up"
-          ? lightenColor(fill.color, 0.05)
-          : darkenColor(fill.color, 0.05);
+      let newColor: RGB;
+
+      if (msg.direction === "up") {
+        newColor = lightenColor(fill.color, 0.05);
+      } else if (msg.direction === "down") {
+        newColor = darkenColor(fill.color, 0.05);
+      } else if (msg.direction === "right") {
+        // Shift hue to the right (positive direction on color wheel)
+        newColor = shiftHue(fill.color, 0.05); // 5% of hue circle (about 18 degrees)
+      } else if (msg.direction === "left") {
+        // Shift hue to the left (negative direction on color wheel)
+        newColor = shiftHue(fill.color, -0.05);
+      } else {
+        return;
+      }
 
       node.fills = [{ type: "SOLID", color: newColor }];
     });
@@ -220,7 +314,10 @@ figma.ui.onmessage = (msg: {
       } else if (msg.direction === "down") {
         // Decrease vertical padding
         layoutNode.paddingTop = Math.max(0, layoutNode.paddingTop - amount);
-        layoutNode.paddingBottom = Math.max(0, layoutNode.paddingBottom - amount);
+        layoutNode.paddingBottom = Math.max(
+          0,
+          layoutNode.paddingBottom - amount
+        );
       } else if (msg.direction === "right") {
         // Increase horizontal padding
         layoutNode.paddingLeft += amount;
@@ -229,6 +326,33 @@ figma.ui.onmessage = (msg: {
         // Decrease horizontal padding
         layoutNode.paddingLeft = Math.max(0, layoutNode.paddingLeft - amount);
         layoutNode.paddingRight = Math.max(0, layoutNode.paddingRight - amount);
+      }
+    });
+
+    updateUI();
+  } else if (msg.type === "adjust-radius") {
+    nodes.forEach((node) => {
+      if (!("cornerRadius" in node)) return;
+
+      const amount = 2; // Adjust by 2px each time
+      const currentRadius =
+        typeof node.cornerRadius === "number" ? node.cornerRadius : 0;
+
+      let newRadius;
+      if (msg.direction === "up" || msg.direction === "right") {
+        newRadius = currentRadius + amount;
+      } else if (msg.direction === "down" || msg.direction === "left") {
+        newRadius = Math.max(0, currentRadius - amount);
+      } else {
+        return;
+      }
+
+      // Set all corner radii to the same value
+      if ("topLeftRadius" in node) {
+        node.topLeftRadius = newRadius;
+        node.topRightRadius = newRadius;
+        node.bottomLeftRadius = newRadius;
+        node.bottomRightRadius = newRadius;
       }
     });
 
