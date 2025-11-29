@@ -100,6 +100,20 @@ function shiftHue(color: RGB, amount: number): RGB {
   return hslToRgb(newHue, hsl.s, hsl.l);
 }
 
+interface SelectionInfo {
+  name: string;
+  type: NodeType;
+  fill: null | string;
+  stroke: null | string;
+  isFrame: boolean;
+  paddingTop: null | number;
+  paddingRight: null | number;
+  paddingBottom: null | number;
+  paddingLeft: null | number;
+  hasRadius: boolean;
+  cornerRadius: null | number;
+}
+
 // Function to get current node info
 function getNodeInfo() {
   const selection = figma.currentPage.selection;
@@ -109,7 +123,7 @@ function getNodeInfo() {
   }
 
   const node = selection[0];
-  const info: any = {
+  const info: SelectionInfo = {
     name: node.name,
     type: node.type,
     fill: null,
@@ -160,7 +174,17 @@ function getNodeInfo() {
   // Get corner radius if the node supports it
   if ("cornerRadius" in node) {
     info.hasRadius = true;
-    info.cornerRadius = node.cornerRadius;
+    // Handle mixed corner radius (figma.mixed symbol)
+    if (typeof node.cornerRadius === "number") {
+      info.cornerRadius = node.cornerRadius;
+    } else {
+      // If mixed, get the first corner radius as reference
+      if ("topLeftRadius" in node) {
+        info.cornerRadius = node.topLeftRadius;
+      } else {
+        info.cornerRadius = 0;
+      }
+    }
   }
 
   return info;
@@ -335,10 +359,19 @@ figma.ui.onmessage = (msg: {
       if (!("cornerRadius" in node)) return;
 
       const amount = 2; // Adjust by 2px each time
-      const currentRadius =
-        typeof node.cornerRadius === "number" ? node.cornerRadius : 0;
 
-      let newRadius;
+      // Get current radius - handle both uniform and mixed corner radii
+      let currentRadius: number;
+      if (typeof node.cornerRadius === "number") {
+        currentRadius = node.cornerRadius;
+      } else if ("topLeftRadius" in node) {
+        // If mixed, use topLeftRadius as reference
+        currentRadius = node.topLeftRadius;
+      } else {
+        currentRadius = 0;
+      }
+
+      let newRadius: number;
       if (msg.direction === "up" || msg.direction === "right") {
         newRadius = currentRadius + amount;
       } else if (msg.direction === "down" || msg.direction === "left") {
@@ -347,7 +380,7 @@ figma.ui.onmessage = (msg: {
         return;
       }
 
-      // Set all corner radii to the same value
+      // Set all corner radii to the same value (unifies mixed radii)
       if ("topLeftRadius" in node) {
         node.topLeftRadius = newRadius;
         node.topRightRadius = newRadius;
